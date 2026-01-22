@@ -62,49 +62,43 @@ io.on('connection', (socket) => {
     socket.on('user_join', async (userData) => {
     try {
       let chat;
-      // 🔴 FIX: Force email to lowercase so 'Hemanth' matches 'hemanth'
       const safeEmail = (userData && userData.email) ? userData.email.toLowerCase().trim() : '';
 
-      // A. Try to find OLD chat history using the lowercase email
+      // 1. Try finding by email
       if (safeEmail) {
         chat = await Chat.findOne({ email: safeEmail });
-        if (chat) {
-          // FOUND OLD CHAT!
-          chat.socketId = socket.id; // Update to current connection
-          chat.name = userData.name; // Update name
-          await chat.save();
-          // Send history back to user
-          socket.emit('chat_history', chat.messages);
-        }
       }
 
-      // B. If no old chat found, handle as New User
+      // 2. If not found, try finding by socket/session
       if (!chat) {
-        // Check if there's a guest session for this specific tab
         chat = await Chat.findOne({ socketId: socket.id });
-        if (chat) {
-          // Convert Guest -> Registered
-          if (userData) {
-            chat.name = userData.name;
-            chat.email = safeEmail; // Save as lowercase
-          }
-          await chat.save();
-        } else {
-          // Create brand new session
-          chat = new Chat({ 
-            socketId: socket.id,
-            name: userData ? userData.name : 'Guest',
-            email: safeEmail // Save as lowercase
-          }); 
-          await chat.save(); 
-        }
+      }
+
+      // 3. Create or Update
+      if (chat) {
+        chat.socketId = socket.id;
+        chat.name = userData ? userData.name : chat.name;
+        if (safeEmail) chat.email = safeEmail;
+        // --- THE FIX: RESET ADMIN MODE ON RECONNECT ---
+        chat.isAdminActive = false; // <--- ADD THIS LINE (Unmutes the bot)
+        // ----------------------------------------------
+        await chat.save();
+        socket.emit('chat_history', chat.messages);
+      } else {
+        chat = new Chat({ 
+          socketId: socket.id,
+          name: userData ? userData.name : 'Guest',
+          email: safeEmail,
+          isAdminActive: false // Ensure new chats start with bot active
+        }); 
+        await chat.save(); 
       }
 
       // Notify Admins
       const allChats = await Chat.find({}).sort({ lastUpdated: -1 });
       io.emit('admin_update_userlist', allChats);
     } catch (e) { console.error(e); }
-    });
+  });
 
   // C. User Sends Message
   socket.on('send_message', async (data) => {
