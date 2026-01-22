@@ -148,9 +148,23 @@ appointmentForm?.addEventListener('submit', async (e) => {
     date: selectedAppointmentDate,
     slot: selectedAppointmentSlot
   };
-  // You can add your API call here
-  alert('Appointment booked! (Demo)');
-  closeAppointmentModal();
+  try {
+    const res = await fetch(window.API_URL + '/api/appointments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(appointmentData)
+    });
+    const data = await res.json();
+    if (data.success) {
+      alert('Appointment booked successfully!');
+      closeAppointmentModal();
+    } else {
+      alert('Failed to book appointment. Please try again.');
+    }
+  } catch (err) {
+    alert('Server error. Please try again later.');
+    console.error(err);
+  }
 });
 initializeDatePicker();
 /* ===============================
