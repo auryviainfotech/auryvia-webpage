@@ -199,5 +199,5 @@ app.get('/api/admin/dashboard-data', async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`\n🚀 Server running on http://localhost:${PORT}`);
+  console.log(`\n🚀 Server running on Port ${PORT}`);
 });

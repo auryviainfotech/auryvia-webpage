@@ -1,4 +1,28 @@
 /* ===============================
+   3D TILT EFFECT LOGIC
+   =============================== */
+const tiltCards = document.querySelectorAll('.premium-card');
+
+if(tiltCards.length > 0) {
+  tiltCards.forEach(card => {
+    card.addEventListener('mousemove', (e) => {
+      const rect = card.getBoundingClientRect();
+      const x = e.clientX - rect.left; 
+      const y = e.clientY - rect.top;
+            
+      // Subtle Tilt Calculation
+      const xRotate = -((y - rect.height / 2) / 25); 
+      const yRotate = (x - rect.width / 2) / 25;
+            
+      card.style.transform = `perspective(1000px) rotateX(${xRotate}deg) rotateY(${yRotate}deg) scale(1.02)`;
+    });
+
+    card.addEventListener('mouseleave', () => {
+      card.style.transform = 'perspective(1000px) rotateX(0) rotateY(0) scale(1)';
+    });
+  });
+}
+/* ===============================
    PREMIUM AGENCY WEBSITE - JAVASCRIPT
    COMPLETE VERSION - ALL FEATURES WORKING
    =============================== */
@@ -526,8 +550,16 @@ function generateAppointmentSlots(type, date) {
 
   let currentMinutes = rule.startHour * 60;
   const endMinutes = rule.endHour * 60;
+  const now = new Date();
+  const isToday = date.toDateString() === now.toDateString();
+  const currentTotalMinutes = now.getHours() * 60 + now.getMinutes();
 
   while (currentMinutes + rule.duration <= endMinutes) {
+    // Skip past slots if today
+    if (isToday && currentMinutes < currentTotalMinutes) {
+      currentMinutes += rule.duration + rule.gapAfter;
+      continue;
+    }
     const hour = Math.floor(currentMinutes / 60);
     const minutes = currentMinutes % 60;
 
@@ -605,6 +637,16 @@ function initializeDatePicker() {
   const dd = String(today.getDate()).padStart(2, '0');
   
   appointmentDateInput.min = `${yyyy}-${mm}-${dd}`;
+
+  // Disable weekends visually and block selection
+  appointmentDateInput.addEventListener('input', (e) => {
+    const date = new Date(e.target.value);
+    if (date.getDay() === 0 || date.getDay() === 6) {
+      alert('We do not accept appointments on Saturday or Sunday. Please select a weekday.');
+      e.target.value = '';
+      renderAppointmentSlots();
+    }
+  });
 }
 
 function openAppointmentModal() {
@@ -679,7 +721,7 @@ appointmentForm?.addEventListener('submit', async (e) => {
   };
 
   try {
-    const response = await fetch('http://localhost:3000/api/appointments', {
+    const response = await fetch('/api/appointments', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(appointmentData)
@@ -741,4 +783,49 @@ function completeLogin(user) {
     }
     // Connect to chat
     connectSocket(user);
+}
+
+/* ===============================
+   SPLIT SCROLL OBSERVER (Fixed & Reliable)
+   =============================== */
+const projectItems = document.querySelectorAll('.project-item');
+const dynamicTitle = document.getElementById('dynamicTitle');
+const dynamicCat = document.getElementById('dynamicCat');
+
+if (projectItems.length > 0 && dynamicTitle) {
+    
+  const observerOptions = {
+    root: null,
+    // This creates a narrow "trigger zone" in the middle of the screen.
+    // The event fires immediately when an image enters this zone.
+    rootMargin: '-45% 0px -45% 0px',
+    threshold: 0
+  };
+
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      // Only run logic if the element is entering the center zone
+      if (entry.isIntersecting) {
+        const newTitle = entry.target.getAttribute('data-title');
+        const newCat = entry.target.getAttribute('data-cat');
+
+        // Only update if the content is actually different
+        if (dynamicTitle.textContent !== newTitle) {
+          // Smooth fade-out
+          dynamicTitle.style.opacity = '0';
+          dynamicCat.style.opacity = '0';
+
+          // Wait for fade-out, then update text and fade-in
+          setTimeout(() => {
+            dynamicTitle.textContent = newTitle;
+            dynamicCat.textContent = newCat;
+            dynamicTitle.style.opacity = '1';
+            dynamicCat.style.opacity = '1';
+          }, 300); // Match the CSS transition time
+        }
+      }
+    });
+  }, observerOptions);
+
+  projectItems.forEach(item => observer.observe(item));
 }

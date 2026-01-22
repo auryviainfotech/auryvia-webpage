@@ -1,3 +1,158 @@
+// ===== APPOINTMENT MODAL LOGIC (copied from index.js for contact page) =====
+let selectedAppointmentType = null;
+let selectedAppointmentDate = null;
+let selectedAppointmentSlot = null;
+
+const appointmentModal = document.getElementById('appointmentModal');
+const appointmentBackdrop = document.getElementById('appointmentBackdrop');
+const appointmentFloatBtn = document.getElementById('appointmentFloatBtn');
+const appointmentCloseBtn = document.getElementById('appointmentClose');
+const appointmentForm = document.getElementById('appointmentForm');
+const meetingTypeButtons = document.querySelectorAll('.meeting-type-btn');
+const appointmentDateInput = document.getElementById('appointmentDate');
+const timeSlotsContainer = document.getElementById('timeSlots');
+
+const APPOINTMENT_RULES = {
+  zoom: { duration: 60, startHour: 10, endHour: 17, lunchBlocked: true, allowLunch: false, gapAfter: 0 },
+  inperson: { duration: 120, startHour: 10, endHour: 17, lunchBlocked: true, allowLunch: false, gapAfter: 60 },
+  telecall: { duration: 60, startHour: 10, endHour: 21, lunchBlocked: false, allowLunch: true, gapAfter: 0 }
+};
+const BUSINESS_DAYS = [1, 2, 3, 4, 5];
+const LUNCH_START = 13;
+const LUNCH_END = 15;
+
+function isBusinessDay(date) {
+  return BUSINESS_DAYS.includes(date.getDay());
+}
+function formatTime(totalMinutes) {
+  let hours = Math.floor(totalMinutes / 60);
+  let minutes = totalMinutes % 60;
+  const ampm = hours >= 12 ? 'PM' : 'AM';
+  hours = hours % 12 || 12;
+  minutes = minutes.toString().padStart(2, '0');
+  return `${hours}:${minutes} ${ampm}`;
+}
+function generateAppointmentSlots(type, date) {
+  if (!APPOINTMENT_RULES[type]) return [];
+  if (!isBusinessDay(date)) return [];
+  const rule = APPOINTMENT_RULES[type];
+  const slots = [];
+  let currentMinutes = rule.startHour * 60;
+  const endMinutes = rule.endHour * 60;
+  const now = new Date();
+  const isToday = date.toDateString() === now.toDateString();
+  const currentTotalMinutes = now.getHours() * 60 + now.getMinutes();
+  while (currentMinutes + rule.duration <= endMinutes) {
+    // Skip past slots if today
+    if (isToday && currentMinutes < currentTotalMinutes) {
+      currentMinutes += rule.duration + rule.gapAfter;
+      continue;
+    }
+    const hour = Math.floor(currentMinutes / 60);
+    const minutes = currentMinutes % 60;
+    const slotStart = hour + minutes / 60;
+    const slotEnd = slotStart + rule.duration / 60;
+    if (rule.lunchBlocked && slotStart < LUNCH_END && slotEnd > LUNCH_START) {
+      currentMinutes = LUNCH_END * 60;
+      continue;
+    }
+    slots.push({ start: formatTime(currentMinutes), end: formatTime(currentMinutes + rule.duration) });
+    currentMinutes += rule.duration + rule.gapAfter;
+  }
+  return slots;
+}
+function renderAppointmentSlots() {
+  if (!timeSlotsContainer) return;
+  timeSlotsContainer.innerHTML = '';
+  selectedAppointmentSlot = null;
+  if (!selectedAppointmentType || !selectedAppointmentDate) {
+    timeSlotsContainer.innerHTML = '<p class="slot-hint">Select meeting type and date to see available slots</p>';
+    return;
+  }
+  const slots = generateAppointmentSlots(selectedAppointmentType, new Date(selectedAppointmentDate));
+  if (slots.length === 0) {
+    timeSlotsContainer.innerHTML = '<p class="no-slots">No slots available for this date. Please select a business day (Mon-Fri).</p>';
+    return;
+  }
+  slots.forEach(slot => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'time-slot-btn';
+    btn.textContent = `${slot.start} — ${slot.end}`;
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.time-slot-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      selectedAppointmentSlot = slot;
+    });
+    timeSlotsContainer.appendChild(btn);
+  });
+}
+function initializeDatePicker() {
+  if (!appointmentDateInput) return;
+  const today = new Date();
+  const yyyy = today.getFullYear();
+  const mm = String(today.getMonth() + 1).padStart(2, '0');
+  const dd = String(today.getDate()).padStart(2, '0');
+  appointmentDateInput.min = `${yyyy}-${mm}-${dd}`;
+
+  // Disable weekends visually and block selection
+  appointmentDateInput.addEventListener('input', (e) => {
+    const date = new Date(e.target.value);
+    if (date.getDay() === 0 || date.getDay() === 6) {
+      alert('We do not accept appointments on Saturday or Sunday. Please select a weekday.');
+      e.target.value = '';
+      renderAppointmentSlots();
+    }
+  });
+}
+function openAppointmentModal() {
+  appointmentModal?.classList.add('show');
+  appointmentBackdrop?.classList.add('show');
+  document.body.style.overflow = 'hidden';
+}
+function closeAppointmentModal() {
+  appointmentModal?.classList.remove('show');
+  appointmentBackdrop?.classList.remove('show');
+  document.body.style.overflow = '';
+}
+appointmentFloatBtn?.addEventListener('click', openAppointmentModal);
+appointmentCloseBtn?.addEventListener('click', closeAppointmentModal);
+appointmentBackdrop?.addEventListener('click', closeAppointmentModal);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && appointmentModal?.classList.contains('show')) {
+    closeAppointmentModal();
+  }
+});
+meetingTypeButtons.forEach(btn => {
+  btn.addEventListener('click', () => {
+    meetingTypeButtons.forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    selectedAppointmentType = btn.dataset.type;
+    renderAppointmentSlots();
+  });
+});
+appointmentDateInput?.addEventListener('change', (e) => {
+  selectedAppointmentDate = e.target.value;
+  renderAppointmentSlots();
+});
+appointmentForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!selectedAppointmentType) { alert('Please select a meeting type'); return; }
+  if (!selectedAppointmentDate) { alert('Please select a date'); return; }
+  if (!selectedAppointmentSlot) { alert('Please select a time slot'); return; }
+  const appointmentData = {
+    name: document.getElementById('appointmentName').value,
+    email: document.getElementById('appointmentEmail').value,
+    phone: document.getElementById('appointmentPhone').value,
+    type: selectedAppointmentType,
+    date: selectedAppointmentDate,
+    slot: selectedAppointmentSlot
+  };
+  // You can add your API call here
+  alert('Appointment booked! (Demo)');
+  closeAppointmentModal();
+});
+initializeDatePicker();
 /* ===============================
    CONTACT PAGE - JAVASCRIPT
    Modern interactions & animations
@@ -292,7 +447,7 @@ if (contactForm && submitBtn) {
     
     try {
       // Get API URL from window config
-      const apiUrl = window.API_URL || 'http://localhost:3000';
+      const apiUrl = window.API_URL || '/api/contact';
       
       // Send to backend API
       const response = await fetch(`${apiUrl}/api/contact`, {
