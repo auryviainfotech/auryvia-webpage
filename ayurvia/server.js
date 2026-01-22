@@ -1,6 +1,5 @@
 /* ===============================
-   SERVER.JS - FINAL PRODUCTION READY
-   (Includes Login, Hybrid Chat, Admin & MongoDB)
+   SERVER.JS - WITH EMAIL ALERTS
    =============================== */
 const express = require('express');
 const http = require('http');
@@ -8,7 +7,7 @@ const { Server } = require('socket.io');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const bodyParser = require('body-parser');
-const path = require('path');
+const nodemailer = require('nodemailer'); // <--- NEW IMPORT
 require('dotenv').config();
 
 const app = express();
@@ -24,12 +23,36 @@ app.use(express.static(__dirname));
 
 // --- 1. MONGODB CONNECTION ---
 const MONGO_URI = process.env.MONGO_URI;
-
 mongoose.connect(MONGO_URI)
-  .then(() => console.log('✅ Connected to Cloud Database (Atlas)'))
-  .catch(err => console.log('❌ DB Connection Error:', err.message));
+  .then(() => console.log('✅ Connected to MongoDB'))
+  .catch(err => console.log('❌ DB Error:', err.message));
 
-// --- 2. DATABASE MODELS ---
+// --- 2. EMAIL CONFIGURATION (NEW) ---
+// We use the variables exactly as they appear in your .env file
+const transporter = nodemailer.createTransport({
+    service: 'gmail',
+    auth: {
+        user: process.env.EMAIL_USER,      // auryvia.infotech@gmail.com
+        pass: process.env.EMAIL_PASSWORD   // Your 16-char App Password
+    }
+});
+
+// Helper Function to Send Emails
+async function sendEmailAlert(subject, text) {
+    try {
+        await transporter.sendMail({
+            from: `"Ayurvia Bot" <${process.env.EMAIL_USER}>`,
+            to: process.env.EMAIL_USER, // Sends the alert TO yourself
+            subject: `🔔 ${subject}`,
+            text: text
+        });
+        console.log(`📧 Email sent: ${subject}`);
+    } catch (error) {
+        console.error('❌ Email Failed:', error.message);
+    }
+}
+
+// --- 3. DATABASE MODELS ---
 const Chat = mongoose.model('Chat', new mongoose.Schema({
   socketId: String,
   name: { type: String, default: 'Guest' },
@@ -44,44 +67,31 @@ const Contact = mongoose.model('Contact', new mongoose.Schema({
 }));
 
 const Appointment = mongoose.model('Appointment', new mongoose.Schema({
-  name: String, email: String, phone: String, type: String, date: String, slot: Object,
-  createdAt: { type: Date, default: Date.now }
+  name: String, email: String, phone: String, type: String, date: String, slot: Object, createdAt: { type: Date, default: Date.now }
 }));
 
-// --- 3. SOCKET.IO LOGIC ---
+// --- 4. SOCKET.IO LOGIC ---
 io.on('connection', (socket) => {
   
-  // A. Handle Admin Connection
   socket.on('admin_connected', async () => {
       const chats = await Chat.find({}).sort({ lastUpdated: -1 });
       socket.emit('admin_update_userlist', chats);
   });
 
-  // B. User Join (Updates Name/Email)
-    // 1. UPDATED: User Join (Fixes Manual vs Google Mismatch)
-    socket.on('user_join', async (userData) => {
+  // User Join
+  socket.on('user_join', async (userData) => {
     try {
-      let chat;
       const safeEmail = (userData && userData.email) ? userData.email.toLowerCase().trim() : '';
+      let chat;
 
-      // 1. Try finding by email
-      if (safeEmail) {
-        chat = await Chat.findOne({ email: safeEmail });
-      }
+      if (safeEmail) chat = await Chat.findOne({ email: safeEmail });
+      if (!chat) chat = await Chat.findOne({ socketId: socket.id });
 
-      // 2. If not found, try finding by socket/session
-      if (!chat) {
-        chat = await Chat.findOne({ socketId: socket.id });
-      }
-
-      // 3. Create or Update
       if (chat) {
         chat.socketId = socket.id;
         chat.name = userData ? userData.name : chat.name;
         if (safeEmail) chat.email = safeEmail;
-        // --- THE FIX: RESET ADMIN MODE ON RECONNECT ---
-        chat.isAdminActive = false; // <--- ADD THIS LINE (Unmutes the bot)
-        // ----------------------------------------------
+        chat.isAdminActive = false; 
         await chat.save();
         socket.emit('chat_history', chat.messages);
       } else {
@@ -89,18 +99,23 @@ io.on('connection', (socket) => {
           socketId: socket.id,
           name: userData ? userData.name : 'Guest',
           email: safeEmail,
-          isAdminActive: false // Ensure new chats start with bot active
+          isAdminActive: false 
         }); 
         await chat.save(); 
+        
+        // 🔔 ALERT: New Chat Started
+        sendEmailAlert(
+            "New Chat Started!", 
+            `User: ${userData ? userData.name : 'Guest'}\nHas started a conversation on the website.`
+        );
       }
 
-      // Notify Admins
       const allChats = await Chat.find({}).sort({ lastUpdated: -1 });
       io.emit('admin_update_userlist', allChats);
     } catch (e) { console.error(e); }
   });
 
-  // C. User Sends Message
+  // User Message
   socket.on('send_message', async (data) => {
     try {
         let chat = await Chat.findOne({ socketId: socket.id });
@@ -111,14 +126,10 @@ io.on('connection', (socket) => {
         await chat.save();
 
         io.emit('admin_receive_message', { socketId: socket.id, message: data.message, sender: 'user' });
-        
         const allChats = await Chat.find({}).sort({ lastUpdated: -1 });
         io.emit('admin_update_userlist', allChats);
 
-        // Hybrid Logic
-        if (chat.isAdminActive) {
-            console.log(`Admin Active: Bot muted for ${socket.id}`);
-        } else {
+        if (!chat.isAdminActive) {
             setTimeout(async () => {
                 const botReply = getAutoReply(data.message);
                 chat.messages.push({ sender: 'bot', text: botReply });
@@ -130,15 +141,9 @@ io.on('connection', (socket) => {
     } catch (e) { console.error(e); }
   });
 
-  // D. Admin Actions
-  socket.on('admin_join_chat', async (id) => {
-    await Chat.findOneAndUpdate({ socketId: id }, { isAdminActive: true });
-  });
-
-  socket.on('admin_leave_chat', async (id) => {
-    await Chat.findOneAndUpdate({ socketId: id }, { isAdminActive: false });
-  });
-
+  // Admin Logic
+  socket.on('admin_join_chat', async (id) => { await Chat.findOneAndUpdate({ socketId: id }, { isAdminActive: true }); });
+  socket.on('admin_leave_chat', async (id) => { await Chat.findOneAndUpdate({ socketId: id }, { isAdminActive: false }); });
   socket.on('admin_send_message', async (data) => {
     const chat = await Chat.findOne({ socketId: data.targetSocketId });
     if (chat) {
@@ -156,30 +161,42 @@ function getAutoReply(msg) {
   return "Thanks! An agent will be with you shortly.";
 }
 
-// --- 4. ADMIN LOGIN ROUTE ---
-// --- ADMIN LOGIN ROUTE ---
+// --- 5. ADMIN LOGIN ---
 app.post('/api/admin/login', (req, res) => {
     const { password } = req.body;
-    const ADMIN_PASSWORD = process.env.ADMIN_PASS || "Ayurvia2026"; // Fallback if .env fails
-
-    if (password === ADMIN_PASSWORD) {
-        res.json({ success: true });
-    } else {
-        res.json({ success: false });
-    }
+    const ADMIN_PASSWORD = process.env.ADMIN_PASS || "Ayurvia2026"; 
+    if (password === ADMIN_PASSWORD) { res.json({ success: true }); } 
+    else { res.json({ success: false }); }
 });
 
-// --- 5. API ROUTES ---
+// --- 6. API ROUTES WITH EMAIL ALERTS ---
+
+// Contact Form
 app.post('/api/contact', async (req, res) => {
   try {
     await new Contact(req.body).save();
+    
+    // 🔔 ALERT: New Contact Inquiry
+    sendEmailAlert(
+        "New Contact Inquiry", 
+        `Name: ${req.body.name}\nEmail: ${req.body.email}\nSubject: ${req.body.subject}\nMessage: ${req.body.message}`
+    );
+
     res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// Appointment Booking
 app.post('/api/appointments', async (req, res) => {
   try {
     await new Appointment(req.body).save();
+
+    // 🔔 ALERT: New Appointment
+    sendEmailAlert(
+        "New Appointment Booked! 📅", 
+        `Name: ${req.body.name}\nPhone: ${req.body.phone}\nType: ${req.body.type}\nDate: ${req.body.date}\nTime: ${req.body.slot.start}`
+    );
+
     res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
